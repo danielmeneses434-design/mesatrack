@@ -26,7 +26,11 @@ class OrderStore extends ChangeNotifier {
   bool loading = true;
   String? error;
 
-  Future<void> load() async {
+  Future<void> load({bool silent = false}) async {
+    if (!silent) {
+      loading = true;
+      notifyListeners();
+    }
     try {
       final data = await _api.get('/orders');
       orders = ((data['orders'] as List?) ?? [])
@@ -57,11 +61,33 @@ class OrderStore extends ChangeNotifier {
           },
       ],
     });
-    await load();
+    await load(silent: true);
   }
 
   Future<void> cancelOrder(int orderId) async {
     await _api.patch('/orders/$orderId/cancel');
-    await load();
+    await load(silent: true);
+  }
+
+  Future<void> updateStatus(int orderId, String status) async {
+    await _api.patch('/orders/$orderId/status', {'status': status});
+    await load(silent: true);
+  }
+
+  Future<void> acknowledgeReady(int orderId) async {
+    await _api.patch('/orders/$orderId/ack-ready');
+    await load(silent: true);
+  }
+
+  Future<void> recordPayment({
+    required int orderId,
+    required double amountTendered,
+    required String paymentMethod,
+  }) async {
+    await _api.post('/orders/$orderId/pay', {
+      'amountTendered': amountTendered,
+      'paymentMethod': paymentMethod,
+    });
+    await load(silent: true);
   }
 }

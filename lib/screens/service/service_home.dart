@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
@@ -18,13 +20,57 @@ class ServiceHome extends StatefulWidget {
 class _ServiceHomeState extends State<ServiceHome> {
   final OrderStore _orders = OrderStore();
   final MenuStore _menu = MenuStore();
+  Timer? _pollTimer;
+  bool _showingReadyDialog = false;
 
   @override
   void initState() {
     super.initState();
-    _orders.addListener(() => mounted ? setState(() {}) : null);
+    _orders.addListener(_onOrdersChanged);
     _menu.addListener(() => mounted ? setState(() {}) : null);
     _reloadAll();
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (mounted) {
+        _orders.load(silent: true);
+      }
+    });
+  }
+
+  void _onOrdersChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _checkReadyAlerts();
+  }
+
+  Future<void> _checkReadyAlerts() async {
+    if (_showingReadyDialog || !mounted) return;
+    final unalertedReady = _orders.orders
+        .where((o) => o.status == 'ready' && !o.readyNotified)
+        .toList();
+    if (unalertedReady.isEmpty) return;
+
+    final TableOrder target = unalertedReady.first;
+    _showingReadyDialog = true;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Order Ready for Pickup!'),
+        content: Text(
+          '${target.tableNumber} (Order #${target.id}) is marked READY by the kitchen.',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
+    _showingReadyDialog = false;
+    if (mounted) {
+      await guarded(context, () => _orders.acknowledgeReady(target.id));
+    }
   }
 
   Future<void> _reloadAll() async {
@@ -33,13 +79,15 @@ class _ServiceHomeState extends State<ServiceHome> {
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
+    _orders.removeListener(_onOrdersChanged);
     _orders.dispose();
     _menu.dispose();
     super.dispose();
   }
 
   Future<void> _openNewOrderSheet() async {
-    await _menu.load();
+    await _menu.load(silent: true);
     if (!mounted) return;
 
     final availableMenu = _menu.items.where((m) => !m.soldOut).toList();
@@ -220,6 +268,128 @@ class _ServiceHomeState extends State<ServiceHome> {
     );
   }
 
+  // Part 5: Billing & Payment modal (calculates change & records payment)
+  Future<void> _openPaymentDialog(TableOrder order) async {
+    final tenderedC = TextEditingController(text: order.total.toStringAsFixed(2));
+    String method = 'Cash';
+    final formKey = GlobalKey<FormState>();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) {
+          final parsed = double.tryParse(tenderedC.text.trim()) ?? 0;
+          final change = (parsed - order.total) >= 0 ? (parsed - order.total) : 0.0;
+          return AlertDialog(
+            title: Text('Bill · ${order.tableNumber} (#${order.id})'),
+            content: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final item in order.items)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('${item.quantity}x ${item.name}'),
+                            Text(peso(item.lineTotal)),
+                          ],
+                        ),
+                      ),
+                    const Divider(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Total Due',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                        Text(peso(order.total),
+                            style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: method,
+                      decoration: const InputDecoration(labelText: 'Payment method'),
+                      items: const [
+                        DropdownMenuItem(value: 'Cash', child: Text('Cash')),
+                        DropdownMenuItem(value: 'GCash', child: Text('GCash')),
+                        DropdownMenuItem(value: 'Card', child: Text('Card')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setDialog(() => method = v);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: tenderedC,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Amount tendered',
+                        prefixText: '₱ ',
+                      ),
+                      onChanged: (_) => setDialog(() {}),
+                      validator: (v) {
+                        final n = double.tryParse((v ?? '').trim());
+                        if (n == null || n < order.total) {
+                          return 'Must be at least ${peso(order.total)}';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Change'),
+                        Text(
+                          peso(change),
+                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: Theme.of(ctx).colorScheme.primary,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(110, 40)),
+                onPressed: () {
+                  if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
+                },
+                child: const Text('Record Payment'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    final tendered = double.parse(tenderedC.text.trim());
+    await guarded(
+      context,
+      () => _orders.recordPayment(
+        orderId: order.id,
+        amountTendered: tendered,
+        paymentMethod: method,
+      ),
+    );
+    if (mounted) showSnack(context, 'Payment recorded for ${order.tableNumber}.');
+  }
+
   Color _statusColor(BuildContext context, String status) {
     final scheme = Theme.of(context).colorScheme;
     switch (status) {
@@ -229,6 +399,8 @@ class _ServiceHomeState extends State<ServiceHome> {
         return Colors.blue.shade700;
       case 'ready':
         return Colors.green.shade700;
+      case 'paid':
+        return Colors.teal.shade700;
       case 'cancelled':
         return scheme.error;
       default:
@@ -294,31 +466,66 @@ class _ServiceHomeState extends State<ServiceHome> {
                       style: Theme.of(context).textTheme.bodySmall),
                 ),
             ],
+            if (order.payment != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Paid via ${order.payment!.paymentMethod} · Tendered ${peso(order.payment!.amountTendered)} · Change ${peso(order.payment!.changeAmount)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
             const Divider(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              runSpacing: 8,
               children: [
                 Text('Total: ${peso(order.total)}',
                     style: Theme.of(context)
                         .textTheme
                         .titleSmall
                         ?.copyWith(fontWeight: FontWeight.bold)),
-                if (order.canCancel)
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      if (await confirm(
-                            context,
-                            'Cancel ${order.tableNumber} order?',
-                            'This order is still Placed and will be marked as cancelled.',
-                          ) &&
-                          context.mounted) {
-                        await guarded(
-                            context, () => _orders.cancelOrder(order.id));
-                      }
-                    },
-                    icon: const Icon(Icons.cancel_outlined),
-                    label: const Text('Cancel Order'),
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (order.canCancel)
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          if (await confirm(
+                                context,
+                                'Cancel ${order.tableNumber} order?',
+                                'This order is still Placed and will be marked as cancelled.',
+                              ) &&
+                              context.mounted) {
+                            await guarded(
+                                context, () => _orders.cancelOrder(order.id));
+                          }
+                        },
+                        icon: const Icon(Icons.cancel_outlined),
+                        label: const Text('Cancel'),
+                      ),
+                    if (order.status == 'ready') ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => guarded(
+                          context,
+                          () => _orders.updateStatus(order.id, 'served'),
+                        ),
+                        icon: const Icon(Icons.room_service),
+                        label: const Text('Mark Served'),
+                      ),
+                    ],
+                    if (order.canPay) ...[
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(100, 38),
+                        ),
+                        onPressed: () => _openPaymentDialog(order),
+                        icon: const Icon(Icons.payments),
+                        label: const Text('Pay Bill'),
+                      ),
+                    ],
+                  ],
+                ),
               ],
             ),
           ],
@@ -333,7 +540,7 @@ class _ServiceHomeState extends State<ServiceHome> {
     if (_orders.loading) {
       body = const Center(child: CircularProgressIndicator());
     } else if (_orders.error != null) {
-      body = ErrorRetry(message: _orders.error!, onRetry: _orders.load);
+      body = ErrorRetry(message: _orders.error!, onRetry: () => _orders.load());
     } else if (_orders.orders.isEmpty) {
       body = const Center(
         child: Text('No table orders yet. Tap "New order" to take one.'),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/role_scaffold.dart';
+import 'costs_tab.dart';
 import 'menu_tab.dart';
+import 'sales_tab.dart';
 import 'staff_tab.dart';
 
 class OwnerHome extends StatelessWidget {
@@ -9,9 +11,8 @@ class OwnerHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Later parts add more tabs here (Costs, Sales).
     return DefaultTabController(
-      length: 2,
+      length: 4,
       child: RoleScaffold(
         title: 'MesaTrack',
         bottom: TabBar(
@@ -22,9 +23,13 @@ class OwnerHome extends StatelessWidget {
           tabs: const [
             Tab(icon: Icon(Icons.restaurant_menu), text: 'Menu'),
             Tab(icon: Icon(Icons.groups), text: 'Staff'),
+            Tab(icon: Icon(Icons.calculate), text: 'Costs'),
+            Tab(icon: Icon(Icons.bar_chart), text: 'Sales'),
           ],
         ),
-        body: const TabBarView(children: [MenuTab(), StaffTab()]),
+        body: const TabBarView(
+          children: [MenuTab(), StaffTab(), CostsTab(), SalesTab()],
+        ),
       ),
     );
   }

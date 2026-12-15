@@ -11,7 +11,11 @@ class MenuStore extends ChangeNotifier {
   bool loading = true;
   String? error;
 
-  Future<void> load() async {
+  Future<void> load({bool silent = false}) async {
+    if (!silent) {
+      loading = true;
+      notifyListeners();
+    }
     try {
       final data = await _api.get('/menu');
       items = (data['items'] as List)
@@ -27,22 +31,22 @@ class MenuStore extends ChangeNotifier {
 
   Future<void> add(String name, String category, double price) async {
     await _api.post('/menu', {'name': name, 'category': category, 'price': price});
-    await load();
+    await load(silent: true);
   }
 
   Future<void> edit(int id, String name, String category, double price) async {
     await _api.patch('/menu/$id', {'name': name, 'category': category, 'price': price});
-    await load();
+    await load(silent: true);
   }
 
   Future<void> setSoldOut(int id, bool soldOut) async {
     await _api.patch('/menu/$id/sold-out', {'soldOut': soldOut});
-    await load();
+    await load(silent: true);
   }
 
   Future<void> remove(int id) async {
     await _api.delete('/menu/$id');
-    await load();
+    await load(silent: true);
   }
 
   /// Items grouped by category, in category order.

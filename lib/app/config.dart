@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
+
 /// Where the MesaTrack Node.js API lives.
 ///
 /// - Chrome / Edge / Windows desktop: http://localhost:3000   (automatic)
