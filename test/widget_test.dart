@@ -1,30 +1,76 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
-import 'package:mesatrack_app/main.dart';
+import 'package:mesatrack_app/models/table_order.dart';
+
+Map<String, dynamic> _order(String status, {String? createdAt}) => {
+      'id': 7,
+      'tableNumber': 'Table 4',
+      'notes': 'Allergy: peanuts',
+      'status': status,
+      'readyNotified': false,
+      'createdBy': 2,
+      'createdByName': 'Maria',
+      'createdAt': createdAt,
+      'total': 250.0,
+      'items': [
+        {
+          'id': 1,
+          'orderId': 7,
+          'menuItemId': 3,
+          'name': 'Sinigang',
+          'unitPrice': 125.0,
+          'quantity': 2,
+          'notes': 'less sour',
+        },
+      ],
+      'payment': null,
+    };
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  group('TableOrder', () {
+    test('parses items, notes and line totals', () {
+      final o = TableOrder.fromJson(_order('placed'));
+      expect(o.tableNumber, 'Table 4');
+      expect(o.items.single.notes, 'less sour');
+      expect(o.items.single.lineTotal, 250.0);
+      expect(o.payment, isNull);
+    });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    test('parses createdAt when present and tolerates it missing', () {
+      final withTime =
+          TableOrder.fromJson(_order('placed', createdAt: '2026-12-16T02:30:00.000Z'));
+      expect(withTime.createdAt, isNotNull);
+      final without = TableOrder.fromJson(_order('placed'));
+      expect(without.createdAt, isNull);
+    });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    test('ticket age prefers the server clock over createdAt', () {
+      final j = _order('placed', createdAt: '2020-01-01T00:00:00.000Z')
+        ..['ageSeconds'] = 125;
+      final o = TableOrder.fromJson(j);
+      // createdAt is years ago, but the server said 125s, so it is ~2 minutes.
+      expect(o.ageMinutes, 2);
+    });
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    test('ticket age falls back to createdAt, and is null with neither', () {
+      final recent = DateTime.now().toUtc().subtract(const Duration(minutes: 12));
+      final o = TableOrder.fromJson(_order('placed', createdAt: recent.toIso8601String()));
+      expect(o.ageMinutes, inInclusiveRange(11, 12));
+      expect(TableOrder.fromJson(_order('placed')).ageMinutes, isNull);
+    });
+
+    test('can only be cancelled while Placed', () {
+      expect(TableOrder.fromJson(_order('placed')).canCancel, isTrue);
+      for (final s in ['preparing', 'ready', 'served', 'paid', 'cancelled']) {
+        expect(TableOrder.fromJson(_order(s)).canCancel, isFalse, reason: s);
+      }
+    });
+
+    test('can only be paid once Served', () {
+      expect(TableOrder.fromJson(_order('served')).canPay, isTrue);
+      for (final s in ['placed', 'preparing', 'ready', 'paid', 'cancelled']) {
+        expect(TableOrder.fromJson(_order(s)).canPay, isFalse, reason: s);
+      }
+    });
   });
 }

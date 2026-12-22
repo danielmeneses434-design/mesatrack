@@ -124,8 +124,13 @@ class _MenuTabState extends State<MenuTab> {
     } else if (_menu.error != null) {
       body = ErrorRetry(message: _menu.error!, onRetry: _menu.load);
     } else if (_menu.items.isEmpty) {
-      body = const Center(
-          child: Text('No dishes yet. Tap + to add the first one.'));
+      body = RefreshIndicator(
+        onRefresh: _menu.load,
+        child: const EmptyState(
+          icon: Icons.restaurant_menu,
+          message: 'No dishes yet.\nTap + to add the first one.',
+        ),
+      );
     } else {
       final groups = _menu.byCategory;
       body = RefreshIndicator(

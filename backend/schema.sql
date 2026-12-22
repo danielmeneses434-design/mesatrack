@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS day_closings (
   total_expenses  DECIMAL(10,2) NOT NULL DEFAULT 0,
   net_profit      DECIMAL(10,2) NOT NULL DEFAULT 0,
   paid_order_count INT          NOT NULL DEFAULT 0,
+  food_cost       DECIMAL(10,2) NOT NULL DEFAULT 0,
   notes           VARCHAR(255)  NULL,
   closed_by       INT           NOT NULL,
   closed_at       TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   item_name    VARCHAR(100)  NOT NULL,
   unit_price   DECIMAL(10,2) NOT NULL,
   quantity     INT           NOT NULL DEFAULT 1,
+  unit_cost    DECIMAL(10,2) NOT NULL DEFAULT 0,  -- recipe cost per unit when ordered (snapshot)
   notes        VARCHAR(255)  NULL,
   created_at   TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,

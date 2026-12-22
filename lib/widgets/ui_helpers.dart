@@ -55,3 +55,27 @@ class ErrorRetry extends StatelessWidget {
         ),
       );
 }
+
+/// Same look for "nothing here yet" on every tab. Scrollable so
+/// pull-to-refresh still works on an empty list.
+class EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String message;
+  const EmptyState({super.key, required this.icon, required this.message});
+
+  @override
+  Widget build(BuildContext context) => ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          const SizedBox(height: 96),
+          Icon(icon, size: 44, color: Theme.of(context).colorScheme.outline),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Text(message,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium),
+          ),
+        ],
+      );
+}

@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { requireAuth, requireRole } = require('../auth');
+const { businessDate } = require('../time');
 
 const router = express.Router();
 router.use(requireAuth, requireRole('owner'));
@@ -21,6 +22,14 @@ router.get('/summary', async (req, res) => {
     `SELECT COUNT(*) AS cnt
      FROM orders
      WHERE day_closing_id IS NULL AND status IN ('placed', 'preparing', 'ready', 'served')`
+  );
+
+  // Recipe cost of everything sold this shift, from the per-order cost snapshot
+  const [foodRows] = await db.query(
+    `SELECT COALESCE(SUM(oi.unit_cost * oi.quantity), 0) AS cost
+     FROM order_items oi
+     JOIN orders o ON o.id = oi.order_id
+     WHERE o.day_closing_id IS NULL AND o.status = 'paid'`
   );
 
   // Expenses in current open shift
@@ -48,6 +57,11 @@ router.get('/summary', async (req, res) => {
     expenseRows.reduce((sum, r) => sum + Number(r.amount), 0) * 100
   ) / 100;
   const netProfit = Math.round((totalSales - totalExpenses) * 100) / 100;
+  // Informational: sales minus what the dishes cost to make. Net profit above
+  // stays sales - expenses, so ingredient purchases logged as expenses are
+  // never double counted.
+  const foodCost = Math.round(Number(foodRows[0]?.cost || 0) * 100) / 100;
+  const grossProfit = Math.round((totalSales - foodCost) * 100) / 100;
 
   // Payment breakdown by method
   const byMethod = {};
@@ -61,6 +75,8 @@ router.get('/summary', async (req, res) => {
       totalSales,
       totalExpenses,
       netProfit,
+      foodCost,
+      grossProfit,
       paidOrderCount: paidRows.length,
       openOrderCount: Number(openRows[0]?.cnt || 0),
       byMethod,
@@ -79,10 +95,69 @@ router.get('/summary', async (req, res) => {
       totalSales: Number(a.total_sales),
       totalExpenses: Number(a.total_expenses),
       netProfit: Number(a.net_profit),
+      foodCost: Number(a.food_cost || 0),
       paidOrderCount: Number(a.paid_order_count),
       notes: a.notes || '',
       closedByName: a.closed_by_name || 'Owner',
       closedAt: a.closed_at,
+    })),
+  });
+});
+
+// Drill-down: everything that was archived in one closed day
+router.get('/closings/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid closing ID.' });
+
+  const [closings] = await db.query('SELECT id FROM day_closings WHERE id = ?', [id]);
+  if (closings.length === 0) return res.status(404).json({ error: 'Closed day not found.' });
+
+  const [orderRows] = await db.query(
+    `SELECT o.id, o.table_number, o.status, o.created_at,
+            p.total_amount, p.payment_method, p.paid_at
+     FROM orders o
+     LEFT JOIN payments p ON p.order_id = o.id
+     WHERE o.day_closing_id = ?
+     ORDER BY o.created_at ASC, o.id ASC`,
+    [id]
+  );
+  const ids = orderRows.map((o) => o.id);
+  const itemsByOrder = new Map();
+  if (ids.length > 0) {
+    const [itemRows] = await db.query(
+      `SELECT order_id, item_name, quantity, unit_price FROM order_items
+       WHERE order_id IN (${ids.map(() => '?').join(',')}) ORDER BY id ASC`,
+      ids
+    );
+    for (const r of itemRows) {
+      const list = itemsByOrder.get(r.order_id) || [];
+      list.push({ name: r.item_name, quantity: Number(r.quantity), unitPrice: Number(r.unit_price) });
+      itemsByOrder.set(r.order_id, list);
+    }
+  }
+  const [expenseRows] = await db.query(
+    `SELECT e.id, e.description, e.category, e.amount, u.name AS recorded_by_name
+     FROM expenses e LEFT JOIN users u ON u.id = e.recorded_by
+     WHERE e.day_closing_id = ? ORDER BY e.created_at ASC, e.id ASC`,
+    [id]
+  );
+
+  res.json({
+    orders: orderRows.map((o) => ({
+      id: o.id,
+      tableNumber: o.table_number,
+      status: o.status,
+      total: o.total_amount != null ? Number(o.total_amount) : 0,
+      paymentMethod: o.payment_method || '',
+      paidAt: o.paid_at,
+      items: itemsByOrder.get(o.id) || [],
+    })),
+    expenses: expenseRows.map((e) => ({
+      id: e.id,
+      description: e.description,
+      category: e.category,
+      amount: Number(e.amount),
+      recordedByName: e.recorded_by_name || 'Owner',
     })),
   });
 });
@@ -143,11 +218,21 @@ router.post('/close-day', async (req, res) => {
     const [expenseRows] = await conn.query(
       `SELECT id, amount FROM expenses WHERE day_closing_id IS NULL`
     );
+    const [cancelledRows] = await conn.query(
+      `SELECT COUNT(*) AS cnt FROM orders WHERE day_closing_id IS NULL AND status = 'cancelled'`
+    );
+    const [foodRows] = await conn.query(
+      `SELECT COALESCE(SUM(oi.unit_cost * oi.quantity), 0) AS cost
+       FROM order_items oi JOIN orders o ON o.id = oi.order_id
+       WHERE o.day_closing_id IS NULL AND o.status = 'paid'`
+    );
 
-    if (paidRows.length === 0 && expenseRows.length === 0) {
+    // A day with only cancelled orders is still a day: archive it so the
+    // cancelled tickets leave the live lists.
+    if (paidRows.length === 0 && expenseRows.length === 0 && Number(cancelledRows[0]?.cnt || 0) === 0) {
       await conn.rollback();
       return res.status(400).json({
-        error: 'No paid orders or expenses to close for today.',
+        error: 'Nothing to close: no paid orders, cancelled orders or expenses yet.',
       });
     }
 
@@ -161,9 +246,18 @@ router.post('/close-day', async (req, res) => {
 
     const [closeRes] = await conn.query(
       `INSERT INTO day_closings
-       (closing_date, total_sales, total_expenses, net_profit, paid_order_count, notes, closed_by)
-       VALUES (CURDATE(), ?, ?, ?, ?, ?, ?)`,
-      [totalSales, totalExpenses, netProfit, paidRows.length, notes, req.user.id]
+       (closing_date, total_sales, total_expenses, net_profit, paid_order_count, food_cost, notes, closed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        businessDate(), // restaurant's calendar day, not the server's (CURDATE)
+        totalSales,
+        totalExpenses,
+        netProfit,
+        paidRows.length,
+        Math.round(Number(foodRows[0]?.cost || 0) * 100) / 100,
+        notes,
+        req.user.id,
+      ]
     );
     const closingId = closeRes.insertId;
 

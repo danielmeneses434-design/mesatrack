@@ -50,6 +50,9 @@ async function hydrateOrders(orderRows) {
       createdBy: o.created_by,
       createdByName: creatorMap.get(o.created_by) || 'Staff',
       createdAt: o.created_at,
+      // Seconds since the order was placed, measured by the database clock so a
+      // wrong phone clock cannot make tickets look late (or fresh).
+      ageSeconds: o.age_seconds != null ? Number(o.age_seconds) : null,
       total: Math.round(total * 100) / 100,
       items,
       payment: pay
@@ -66,11 +69,30 @@ async function hydrateOrders(orderRows) {
   });
 }
 
+const ORDER_STATUSES = ['placed', 'preparing', 'ready', 'served', 'paid', 'cancelled'];
+const PAYMENT_METHODS = ['Cash', 'GCash', 'Card'];
+
 // Service, kitchen, and owner view current unclosed day's orders.
+// Optional ?status=placed,preparing,ready limits the result (the kitchen board
+// uses this so it does not download paid/cancelled orders every 3 seconds).
+// Active orders (placed/preparing/ready) are oldest-first so the kitchen works
+// in the order tickets arrived; finished orders are newest-first.
 router.get('/', requireRole('service', 'kitchen', 'owner'), async (req, res) => {
+  const wanted = String(req.query.status || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => ORDER_STATUSES.includes(s));
+
+  const where = ['day_closing_id IS NULL'];
+  const params = [];
+  if (wanted.length > 0) {
+    where.push(`status IN (${wanted.map(() => '?').join(',')})`);
+    params.push(...wanted);
+  }
+
   const [rows] = await db.query(
-    `SELECT * FROM orders
-     WHERE day_closing_id IS NULL
+    `SELECT *, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age_seconds FROM orders
+     WHERE ${where.join(' AND ')}
      ORDER BY
        CASE status
          WHEN 'placed' THEN 1
@@ -80,8 +102,11 @@ router.get('/', requireRole('service', 'kitchen', 'owner'), async (req, res) => 
          WHEN 'paid' THEN 5
          WHEN 'cancelled' THEN 6
        END,
-       created_at DESC,
-       id DESC`
+       CASE WHEN status IN ('placed','preparing','ready')
+            THEN UNIX_TIMESTAMP(created_at)
+            ELSE -UNIX_TIMESTAMP(created_at) END ASC,
+       id ASC`,
+    params
   );
   const orders = await hydrateOrders(rows);
   res.json({ orders });
@@ -133,6 +158,18 @@ router.post('/', requireRole('service', 'owner'), async (req, res) => {
       }
     }
 
+    // Snapshot each dish's recipe cost now, so later ingredient price changes
+    // never rewrite what past orders actually cost.
+    const [costRows] = await conn.query(
+      `SELECT di.menu_item_id, SUM(di.quantity_used * i.unit_cost) AS cost
+       FROM dish_ingredients di
+       JOIN ingredients i ON i.id = di.ingredient_id AND i.active = 1
+       WHERE di.menu_item_id IN (${placeholders})
+       GROUP BY di.menu_item_id`,
+      menuIds
+    );
+    const costMap = new Map(costRows.map((r) => [r.menu_item_id, Math.round(Number(r.cost) * 100) / 100]));
+
     const cleanNotes = notes ? String(notes).trim().slice(0, 255) : null;
     const [orderRes] = await conn.query(
       "INSERT INTO orders (table_number, notes, status, ready_notified, created_by) VALUES (?, ?, 'placed', 0, ?)",
@@ -143,8 +180,8 @@ router.post('/', requireRole('service', 'owner'), async (req, res) => {
     for (const entry of normalized) {
       const m = menuMap.get(entry.menuItemId);
       await conn.query(
-        'INSERT INTO order_items (order_id, menu_item_id, item_name, unit_price, quantity, notes) VALUES (?, ?, ?, ?, ?, ?)',
-        [orderId, m.id, m.name, m.price, entry.qty, entry.itemNotes]
+        'INSERT INTO order_items (order_id, menu_item_id, item_name, unit_price, quantity, unit_cost, notes) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [orderId, m.id, m.name, m.price, entry.qty, costMap.get(m.id) || 0, entry.itemNotes]
       );
     }
 
@@ -176,7 +213,16 @@ router.patch('/:id/cancel', requireRole('service', 'owner'), async (req, res) =>
     });
   }
 
-  await db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'placed'", [id]);
+  const [upd] = await db.query(
+    "UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'placed'",
+    [id]
+  );
+  if (upd.affectedRows === 0) {
+    // The kitchen moved it between our check and the update.
+    return res.status(409).json({
+      error: 'The kitchen just started this order, so it can no longer be cancelled.',
+    });
+  }
   const [updatedRows] = await db.query('SELECT * FROM orders WHERE id = ?', [id]);
   const [hydrated] = await hydrateOrders(updatedRows);
   res.json({ order: hydrated });
@@ -207,11 +253,15 @@ router.patch('/:id/status', requireRole('kitchen', 'service', 'owner'), async (r
   }
 
   const resetNotified = nextStatus === 'ready' ? 0 : rows[0].ready_notified;
-  await db.query('UPDATE orders SET status = ?, ready_notified = ? WHERE id = ?', [
-    nextStatus,
-    resetNotified,
-    id,
-  ]);
+  const [upd] = await db.query(
+    'UPDATE orders SET status = ?, ready_notified = ? WHERE id = ? AND status = ?',
+    [nextStatus, resetNotified, id, current]
+  );
+  if (upd.affectedRows === 0) {
+    return res.status(409).json({
+      error: 'This order was just updated by someone else. The list has been refreshed.',
+    });
+  }
   const [updatedRows] = await db.query('SELECT * FROM orders WHERE id = ?', [id]);
   const [hydrated] = await hydrateOrders(updatedRows);
   res.json({ order: hydrated });
@@ -223,8 +273,12 @@ router.patch('/:id/ack-ready', requireRole('service', 'owner'), async (req, res)
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: 'Invalid order ID.' });
   }
-  const [u] = await db.query('UPDATE orders SET ready_notified = 1 WHERE id = ?', [id]);
-  if (u.affectedRows === 0) return res.status(404).json({ error: 'Order not found.' });
+  const [found] = await db.query('SELECT created_by FROM orders WHERE id = ?', [id]);
+  if (found.length === 0) return res.status(404).json({ error: 'Order not found.' });
+  if (req.user.role !== 'owner' && found[0].created_by !== req.user.id) {
+    return res.status(403).json({ error: 'Only the waiter who took this order can acknowledge it.' });
+  }
+  await db.query('UPDATE orders SET ready_notified = 1 WHERE id = ?', [id]);
   const [updatedRows] = await db.query('SELECT * FROM orders WHERE id = ?', [id]);
   const [hydrated] = await hydrateOrders(updatedRows);
   res.json({ order: hydrated });
@@ -235,6 +289,9 @@ router.post('/:id/pay', requireRole('service', 'owner'), async (req, res) => {
   const id = Number(req.params.id);
   const amountTendered = Number((req.body || {}).amountTendered);
   const paymentMethod = String((req.body || {}).paymentMethod || 'Cash').trim() || 'Cash';
+  if (!PAYMENT_METHODS.includes(paymentMethod)) {
+    return res.status(400).json({ error: `Payment method must be one of: ${PAYMENT_METHODS.join(', ')}.` });
+  }
 
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: 'Invalid order ID.' });
@@ -259,6 +316,13 @@ router.post('/:id/pay', requireRole('service', 'owner'), async (req, res) => {
     if (order.status === 'paid') {
       await conn.rollback();
       return res.status(409).json({ error: 'This order is already paid.' });
+    }
+
+    if (order.status !== 'served') {
+      await conn.rollback();
+      return res.status(409).json({
+        error: `Only served orders can be paid. This order is "${order.status}".`,
+      });
     }
 
     const [itemRows] = await conn.query('SELECT unit_price, quantity FROM order_items WHERE order_id = ?', [id]);

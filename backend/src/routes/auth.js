@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const db = require('../db');
 const { signToken, publicUser, requireAuth } = require('../auth');
+const limiter = require('../rateLimit');
 
 const router = express.Router();
 
@@ -42,12 +43,24 @@ router.post('/login', async (req, res) => {
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
+    const limitKey = limiter.keyFor(req, email);
+    const state = limiter.check(limitKey);
+    if (state.blocked) {
+      res.set('Retry-After', String(state.retryAfterSec));
+      return res.status(429).json({
+        error: `Too many failed attempts. Try again in ${Math.ceil(state.retryAfterSec / 60)} minute(s).`,
+      });
+    }
     const [rows] = await db.query('SELECT * FROM users WHERE email = ?', [
       String(email).trim().toLowerCase(),
     ]);
     const user = rows[0];
     const ok = user && (await bcrypt.compare(String(password), user.password_hash));
-    if (!ok) return res.status(401).json({ error: 'Wrong email or password.' });
+    if (!ok) {
+      limiter.recordFailure(limitKey);
+      return res.status(401).json({ error: 'Wrong email or password.' });
+    }
+    limiter.clear(limitKey);
     if (!user.active) return res.status(403).json({ error: 'This account has been disabled.' });
     res.json({ token: signToken(user), user: publicUser(user) });
   } catch (e) {

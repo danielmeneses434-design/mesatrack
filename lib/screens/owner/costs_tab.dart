@@ -256,7 +256,27 @@ class _CostsTabState extends State<CostsTab> {
                 dense: true,
                 title: Text(ing.name),
                 subtitle: Text('Unit: ${ing.unit}'),
-                trailing: Text('${peso(ing.unitCost)} / ${ing.unit}'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${peso(ing.unitCost)} / ${ing.unit}'),
+                    IconButton(
+                      tooltip: 'Remove ingredient',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () async {
+                        if (await confirm(
+                              context,
+                              'Remove ${ing.name}?',
+                              'It will be hidden from recipes and the list. Past orders keep the cost they were sold at.',
+                            ) &&
+                            context.mounted) {
+                          await guarded(
+                              context, () => _store.deleteIngredient(ing.id));
+                        }
+                      },
+                    ),
+                  ],
+                ),
               ),
           ],
         ),

@@ -5,7 +5,17 @@ const cors = require('cors');
 const db = require('./db');
 
 const app = express();
-app.use(cors());
+// CORS only matters for Flutter *web* (mobile/desktop apps ignore it).
+// Set CORS_ORIGINS=http://localhost:5000,https://your-site.com to restrict it;
+// when unset, every origin is allowed (fine for local development).
+const allowedOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+if (allowedOrigins.length === 0 && process.env.NODE_ENV === 'production') {
+  console.warn('[security] CORS_ORIGINS is not set: every web origin is allowed.');
+}
+app.use(cors(allowedOrigins.length ? { origin: allowedOrigins } : undefined));
 app.use(express.json());
 
 app.get('/api/health', async (req, res) => {

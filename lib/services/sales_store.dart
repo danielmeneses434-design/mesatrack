@@ -49,6 +49,11 @@ class SalesStore extends ChangeNotifier {
     await load(silent: true);
   }
 
+  Future<ClosingDetail> loadClosing(int id) async {
+    final data = await _api.get('/sales/closings/$id');
+    return ClosingDetail.fromJson(data as Map<String, dynamic>);
+  }
+
   Future<void> closeDay({String notes = ''}) async {
     await _api.post('/sales/close-day', {'notes': notes.trim()});
     await load(silent: true);

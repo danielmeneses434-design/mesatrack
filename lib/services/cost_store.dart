@@ -49,6 +49,11 @@ class CostStore extends ChangeNotifier {
     await load(silent: true);
   }
 
+  Future<void> deleteIngredient(int id) async {
+    await _api.delete('/costs/ingredients/$id');
+    await load(silent: true);
+  }
+
   Future<void> setDishIngredient(int menuItemId, int ingredientId, double quantityUsed) async {
     await _api.post('/costs/dishes/$menuItemId/ingredients', {
       'ingredientId': ingredientId,

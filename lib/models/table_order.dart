@@ -62,6 +62,13 @@ class TableOrder {
   final bool readyNotified;
   final int createdBy;
   final String createdByName;
+  final DateTime? createdAt;
+
+  /// Age in seconds as measured by the server when this order was fetched.
+  final int? ageSeconds;
+
+  /// Local time the response arrived, so the age can keep counting up.
+  final DateTime? fetchedAt;
   final double total;
   final List<OrderLineItem> items;
   final OrderPaymentInfo? payment;
@@ -74,13 +81,32 @@ class TableOrder {
     required this.readyNotified,
     required this.createdBy,
     required this.createdByName,
+    this.createdAt,
+    this.ageSeconds,
+    this.fetchedAt,
     required this.total,
     required this.items,
     this.payment,
   });
 
+  /// Whole minutes since the order was placed. Uses the server's clock when it
+  /// sent one (immune to a wrong phone clock), else falls back to createdAt.
+  int? get ageMinutes {
+    if (ageSeconds != null) {
+      final extra = fetchedAt == null
+          ? 0
+          : DateTime.now().difference(fetchedAt!).inSeconds;
+      return ((ageSeconds! + (extra < 0 ? 0 : extra)) ~/ 60);
+    }
+    final t = createdAt;
+    if (t == null) return null;
+    final m = DateTime.now().difference(t).inMinutes;
+    return m < 0 ? 0 : m;
+  }
+
   bool get canCancel => status == 'placed';
-  bool get canPay => status != 'paid' && status != 'cancelled';
+  /// Bills can only be settled once the food has been served.
+  bool get canPay => status == 'served';
 
   factory TableOrder.fromJson(Map<String, dynamic> j) => TableOrder(
         id: j['id'] as int,
@@ -90,6 +116,9 @@ class TableOrder {
         readyNotified: (j['readyNotified'] ?? false) as bool,
         createdBy: (j['createdBy'] ?? 0) as int,
         createdByName: (j['createdByName'] ?? 'Staff') as String,
+        ageSeconds: (j['ageSeconds'] as num?)?.toInt(),
+        fetchedAt: DateTime.now(),
+        createdAt: DateTime.tryParse((j['createdAt'] ?? '').toString())?.toLocal(),
         total: (j['total'] as num?)?.toDouble() ?? 0,
         items: ((j['items'] as List?) ?? [])
             .map((e) => OrderLineItem.fromJson(e as Map<String, dynamic>))

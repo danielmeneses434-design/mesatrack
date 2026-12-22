@@ -1,7 +1,16 @@
 const jwt = require('jsonwebtoken');
 const db = require('./db');
 
-const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const DEV_SECRET = 'dev-secret-change-me';
+const SECRET = process.env.JWT_SECRET || DEV_SECRET;
+const WEAK = [DEV_SECRET, 'change-this-to-any-long-random-text'];
+if (WEAK.includes(SECRET) || SECRET.length < 16) {
+  if (process.env.NODE_ENV === 'production') {
+    // Refuse to run a production server with a guessable signing key.
+    throw new Error('JWT_SECRET must be set to a long random value (16+ chars) in production.');
+  }
+  console.warn('[security] JWT_SECRET is missing or weak. Set a long random value in backend/.env before going live.');
+}
 
 function signToken(user) {
   return jwt.sign({ id: user.id }, SECRET, { expiresIn: '7d' });

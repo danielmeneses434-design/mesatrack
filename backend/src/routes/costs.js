@@ -28,6 +28,19 @@ router.post('/ingredients', async (req, res) => {
     return res.status(400).json({ error: 'Ingredient name and non-negative unit cost are required.' });
   }
   try {
+    // Re-adding a name that was deactivated earlier brings the old row back.
+    const [old] = await db.query('SELECT id FROM ingredients WHERE name = ? AND active = 0', [cleanName]);
+    if (old.length > 0) {
+      await db.query('UPDATE ingredients SET active = 1, unit = ?, unit_cost = ? WHERE id = ?', [
+        cleanUnit,
+        Math.round(cost * 10000) / 10000,
+        old[0].id,
+      ]);
+      const [back] = await db.query('SELECT * FROM ingredients WHERE id = ?', [old[0].id]);
+      return res.status(201).json({
+        ingredient: { id: back[0].id, name: back[0].name, unit: back[0].unit, unitCost: Number(back[0].unit_cost) },
+      });
+    }
     const [r] = await db.query(
       'INSERT INTO ingredients (name, unit, unit_cost) VALUES (?, ?, ?)',
       [cleanName, cleanUnit, Math.round(cost * 10000) / 10000]
@@ -84,6 +97,16 @@ router.patch('/ingredients/:id', async (req, res) => {
       unitCost: Number(row.unit_cost),
     },
   });
+});
+
+// Deactivate an ingredient. It disappears from lists and recipes, but old
+// recipe/cost snapshots keep working because the row is never removed.
+router.delete('/ingredients/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid ingredient ID.' });
+  const [u] = await db.query('UPDATE ingredients SET active = 0 WHERE id = ? AND active = 1', [id]);
+  if (u.affectedRows === 0) return res.status(404).json({ error: 'Ingredient not found.' });
+  res.json({ ok: true });
 });
 
 // Add or update ingredient quantity used in a dish recipe

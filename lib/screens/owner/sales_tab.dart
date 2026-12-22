@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../models/sales_models.dart';
+import '../../services/api_client.dart';
 import '../../services/sales_store.dart';
 import '../../widgets/ui_helpers.dart';
 
@@ -62,7 +64,7 @@ class _SalesTabState extends State<SalesTab> {
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
-                  value: category,
+                  initialValue: category,
                   decoration: const InputDecoration(labelText: 'Category'),
                   items: [
                     for (final c in kExpenseCategories)
@@ -179,6 +181,81 @@ class _SalesTabState extends State<SalesTab> {
     }
   }
 
+  Future<void> _openClosingDetail(DayClosingRecord rec) async {
+    ClosingDetail? detail;
+    String? error;
+    try {
+      detail = await _store.loadClosing(rec.id);
+    } on ApiException catch (e) {
+      error = e.message;
+    }
+    if (!mounted) return;
+    if (detail == null) {
+      showSnack(context, error ?? 'Could not load that day.');
+      return;
+    }
+    final d = detail;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.75,
+        maxChildSize: 0.95,
+        builder: (_, controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            Text('${rec.closingDate} · closed by ${rec.closedByName}',
+                style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Sales ${peso(rec.totalSales)} · Expenses ${peso(rec.totalExpenses)} · '
+              'Net ${peso(rec.netProfit)} · Food cost ${peso(rec.foodCost)}',
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            const Divider(height: 24),
+            Text('ORDERS (${d.orders.length})',
+                style: Theme.of(ctx).textTheme.labelLarge),
+            if (d.orders.isEmpty)
+              const Padding(
+                  padding: EdgeInsets.all(8), child: Text('No orders.')),
+            for (final o in d.orders)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('${o.tableNumber} · #${o.id}'
+                    '${o.status == 'cancelled' ? ' (cancelled)' : ''}'),
+                subtitle: Text(
+                    o.items.map((i) => '${i.quantity}x ${i.name}').join(', ')),
+                trailing: Text(
+                  o.status == 'cancelled'
+                      ? '-'
+                      : '${peso(o.total)}\n${o.paymentMethod}',
+                  textAlign: TextAlign.end,
+                ),
+              ),
+            const Divider(height: 24),
+            Text('EXPENSES (${d.expenses.length})',
+                style: Theme.of(ctx).textTheme.labelLarge),
+            if (d.expenses.isEmpty)
+              const Padding(
+                  padding: EdgeInsets.all(8), child: Text('No expenses.')),
+            for (final e in d.expenses)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(e.description),
+                subtitle: Text('${e.category} · by ${e.recordedByName}'),
+                trailing: Text(peso(e.amount)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_store.loading) {
@@ -251,6 +328,13 @@ class _SalesTabState extends State<SalesTab> {
                               ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Dishes sold cost ${peso(day.foodCost)} to make, so gross profit '
+                      'after food cost is ${peso(day.grossProfit)}. '
+                      '(Net profit above is sales minus recorded expenses only.)',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -345,6 +429,8 @@ class _SalesTabState extends State<SalesTab> {
                       'Sales: ${peso(rec.totalSales)} · Expenses: ${peso(rec.totalExpenses)} · Orders: ${rec.paidOrderCount}${rec.notes.isNotEmpty ? '\nNote: ${rec.notes}' : ''}',
                     ),
                     isThreeLine: rec.notes.isNotEmpty,
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _openClosingDetail(rec),
                   ),
                 ),
           ],
