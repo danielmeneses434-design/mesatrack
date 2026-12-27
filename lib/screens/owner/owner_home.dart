@@ -15,18 +15,12 @@ class OwnerHome extends StatelessWidget {
       length: 4,
       child: RoleScaffold(
         title: 'MesaTrack',
-        bottom: TabBar(
-          labelColor: Theme.of(context).colorScheme.onPrimary,
-          unselectedLabelColor:
-              Theme.of(context).colorScheme.onPrimary.withValues(alpha: 0.7),
-          indicatorColor: Theme.of(context).colorScheme.onPrimary,
-          tabs: const [
-            Tab(icon: Icon(Icons.restaurant_menu), text: 'Menu'),
-            Tab(icon: Icon(Icons.groups), text: 'Staff'),
-            Tab(icon: Icon(Icons.calculate), text: 'Costs'),
-            Tab(icon: Icon(Icons.bar_chart), text: 'Sales'),
-          ],
-        ),
+        bottomBar: const TabNavBar([
+          NavigationDestination(icon: Icon(Icons.restaurant_menu), label: 'Menu'),
+          NavigationDestination(icon: Icon(Icons.groups), label: 'Staff'),
+          NavigationDestination(icon: Icon(Icons.calculate), label: 'Costs'),
+          NavigationDestination(icon: Icon(Icons.bar_chart), label: 'Sales'),
+        ]),
         body: const TabBarView(
           children: [MenuTab(), StaffTab(), CostsTab(), SalesTab()],
         ),

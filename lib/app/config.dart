@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart'
 /// - Chrome / Edge / Windows desktop: http://localhost:3000   (automatic)
 /// - Android emulator:                http://10.0.2.2:3000    (automatic)
 /// - Real phone (same Wi-Fi as PC):   set [phoneUrl] below to
-///   http://<your PC's IPv4>:3000 (find it with `ipconfig`) and set
+///   `http://<your PC's IPv4>:3000` (find it with `ipconfig`) and set
 ///   [usePhoneUrl] to true.
 class AppConfig {
   AppConfig._();

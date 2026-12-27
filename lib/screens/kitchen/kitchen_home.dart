@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../app/theme.dart';
 import '../../models/menu_item.dart';
 import '../../models/table_order.dart';
 import '../../services/menu_store.dart';
@@ -71,17 +70,6 @@ class _KitchenHomeState extends State<KitchenHome> {
     _orders.dispose();
     _menu.dispose();
     super.dispose();
-  }
-
-  Color _statusColor(String status) {
-    switch (status) {
-      case 'placed':
-        return Colors.orange.shade800;
-      case 'preparing':
-        return Colors.blue.shade700;
-      default:
-        return Colors.green.shade700;
-    }
   }
 
   Widget _buildBoardTab() {
@@ -156,124 +144,84 @@ class _KitchenHomeState extends State<KitchenHome> {
   }
 
   Widget _buildTicket(TableOrder order) {
+    final text = Theme.of(context).textTheme;
+    final error = Theme.of(context).colorScheme.error;
     final age = order.ageMinutes;
-    // Late = waiting more than 10 minutes and not yet ready.
+    // Late = waiting 10 minutes or more and not yet ready.
     final isLate = age != null && age >= 10 && order.status != 'ready';
-    final color = _statusColor(order.status);
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: isLate
-              ? Theme.of(context).colorScheme.error
-              : color.withValues(alpha: 0.35),
-          width: isLate ? 2 : 1,
+          color: isLate ? error : statusStyle(order.status).$2,
+          width: isLate ? 3 : 1,
         ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Expanded(
-                  child: Text(
-                    '${order.tableNumber} · Order #${order.id}',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                  ),
+                  child: Text(order.tableNumber,
+                      style: text.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
                 ),
-                Chip(
-                  label: Text(
-                    order.status.toUpperCase(),
-                    style: TextStyle(
-                        color: color,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12),
-                  ),
-                  side: BorderSide(color: color),
-                  backgroundColor: color.withValues(alpha: 0.08),
-                ),
+                StatusBadge(order.status),
               ],
             ),
-            if (age != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Row(
-                  children: [
-                    Icon(Icons.schedule,
-                        size: 16,
-                        color: isLate
-                            ? Theme.of(context).colorScheme.error
-                            : null),
-                    const SizedBox(width: 4),
-                    Text(
-                      age == 0 ? 'Just now' : '$age min ago',
-                      style: TextStyle(
-                        fontWeight:
-                            isLate ? FontWeight.bold : FontWeight.normal,
-                        color: isLate
-                            ? Theme.of(context).colorScheme.error
-                            : null,
-                      ),
-                    ),
-                    Text(' · by ${order.createdByName}'),
-                  ],
-                ),
-              ),
-            if (order.notes.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text('Order note: ${order.notes}',
-                  style: const TextStyle(fontStyle: FontStyle.italic)),
-            ],
-            const Divider(height: 14),
-            // Kitchen tickets show quantities and notes only (no prices).
+            Text(
+              [
+                'Order #${order.id}',
+                if (age != null) age == 0 ? 'just now' : 'waiting $age min',
+                if (isLate) 'LATE',
+              ].join(', '),
+              style: text.bodyMedium?.copyWith(
+                  color: isLate ? error : null,
+                  fontWeight: isLate ? FontWeight.bold : null),
+            ),
+            if (order.notes.isNotEmpty) _note(order.notes),
+            const Divider(height: 20),
             for (final item in order.items) ...[
-              Text('${item.quantity}x ${item.name}',
-                  style: Theme.of(context).textTheme.bodyLarge),
-              if (item.notes.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(left: 14, bottom: 4),
-                  child: Text('Note: ${item.notes}',
-                      style: Theme.of(context).textTheme.bodySmall),
-                ),
+              Text('${item.quantity} × ${item.name}', style: text.titleLarge),
+              if (item.notes.isNotEmpty) _note(item.notes),
+              const SizedBox(height: 6),
             ],
-            const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (order.status == 'placed')
-                  FilledButton.icon(
-                    onPressed: () => guarded(
-                      context,
-                      () => _orders.updateStatus(order.id, 'preparing'),
-                    ),
-                    icon: const Icon(Icons.soup_kitchen),
-                    label: const Text('Start Preparing'),
-                  ),
-                if (order.status == 'preparing')
-                  FilledButton.icon(
-                    onPressed: () => guarded(
-                      context,
-                      () => _orders.updateStatus(order.id, 'ready'),
-                    ),
-                    icon: const Icon(Icons.check_circle),
-                    label: const Text('Mark Ready'),
-                  ),
-                if (order.status == 'ready')
-                  const Text('Waiting for waiter pickup'),
-              ],
-            ),
+            const SizedBox(height: 8),
+            if (order.status == 'placed')
+              FilledButton.icon(
+                onPressed: () => guarded(
+                    context, () => _orders.updateStatus(order.id, 'preparing')),
+                icon: const Icon(Icons.soup_kitchen),
+                label: const Text('Start cooking'),
+              )
+            else if (order.status == 'preparing')
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: Colors.green.shade800),
+                onPressed: () => guarded(
+                    context, () => _orders.updateStatus(order.id, 'ready')),
+                icon: const Icon(Icons.check_circle),
+                label: const Text('Food is ready'),
+              )
+            else
+              const Text('Waiting for the waiter to pick this up',
+                  textAlign: TextAlign.center),
           ],
         ),
       ),
     );
   }
+
+  /// Highlighted so allergy and cooking requests are not missed.
+  Widget _note(String note) => Container(
+        margin: const EdgeInsets.only(top: 4),
+        padding: const EdgeInsets.all(8),
+        color: Colors.amber.shade100,
+        child: Text('Note: $note',
+            style: const TextStyle(color: Colors.black, fontSize: 16)),
+      );
 
   Widget _buildSoldOutTab() {
     if (_menu.loading) {
@@ -286,15 +234,16 @@ class _KitchenHomeState extends State<KitchenHome> {
       onRefresh: _menu.load,
       child: ListView(
         children: [
+          const ListTile(title: Text('Turn a dish off when it runs out.')),
           for (final MenuItem i in _menu.items)
             SwitchListTile(
               title: Text(i.name),
-              subtitle: Text('${i.category} · ${peso(i.price)}'),
+              subtitle: Text(i.soldOut ? 'Sold out' : 'Available'),
               secondary:
                   Icon(i.soldOut ? Icons.block : Icons.check_circle_outline),
-              value: i.soldOut,
+              value: !i.soldOut,
               onChanged: (v) =>
-                  guarded(context, () => _menu.setSoldOut(i.id, v)),
+                  guarded(context, () => _menu.setSoldOut(i.id, !v)),
             ),
         ],
       ),
@@ -306,17 +255,11 @@ class _KitchenHomeState extends State<KitchenHome> {
     return DefaultTabController(
       length: 2,
       child: RoleScaffold(
-        title: 'MesaTrack · Kitchen',
-        bottom: TabBar(
-          labelColor: Theme.of(context).colorScheme.onPrimary,
-          unselectedLabelColor:
-              Theme.of(context).colorScheme.onPrimary.withValues(alpha: 0.7),
-          indicatorColor: Theme.of(context).colorScheme.onPrimary,
-          tabs: const [
-            Tab(icon: Icon(Icons.receipt_long), text: 'Order Board'),
-            Tab(icon: Icon(Icons.block), text: 'Sold Out'),
-          ],
-        ),
+        title: 'Kitchen',
+        bottomBar: const TabNavBar([
+          NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Orders'),
+          NavigationDestination(icon: Icon(Icons.restaurant_menu), label: 'Dishes'),
+        ]),
         body: TabBarView(children: [_buildBoardTab(), _buildSoldOutTab()]),
       ),
     );

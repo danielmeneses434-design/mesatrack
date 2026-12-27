@@ -59,7 +59,7 @@ class _MenuTabState extends State<MenuTab> {
               16, 16, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
           child: Form(
             key: formKey,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(item == null ? 'Add menu item' : 'Edit menu item',
                   style: Theme.of(ctx).textTheme.titleLarge),
               const SizedBox(height: 12),
@@ -156,11 +156,11 @@ class _MenuTabState extends State<MenuTab> {
                   onTap: () => _openForm(item),
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     Tooltip(
-                      message: 'Sold out',
+                      message: 'Available',
                       child: Switch(
-                        value: item.soldOut,
+                        value: !item.soldOut,
                         onChanged: (v) =>
-                            guarded(context, () => _menu.setSoldOut(item.id, v)),
+                            guarded(context, () => _menu.setSoldOut(item.id, !v)),
                       ),
                     ),
                     IconButton(

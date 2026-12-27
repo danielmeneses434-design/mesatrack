@@ -519,7 +519,7 @@ class _ServiceHomeState extends State<ServiceHome> {
   Widget _buildFilterBar() {
     int count(bool Function(TableOrder) t) => _orders.orders.where(t).length;
     final items = <(String, String, int)>[
-      ('active', 'Active', count((o) => const {'placed', 'preparing', 'ready'}.contains(o.status))),
+      ('active', 'Open', count((o) => const {'placed', 'preparing', 'ready'}.contains(o.status))),
       ('served', 'To pay', count((o) => o.status == 'served')),
       ('paid', 'Done', count((o) => o.status == 'paid' || o.status == 'cancelled')),
       ('all', 'All', _orders.orders.length),
@@ -544,26 +544,8 @@ class _ServiceHomeState extends State<ServiceHome> {
     );
   }
 
-  Color _statusColor(BuildContext context, String status) {
-    final scheme = Theme.of(context).colorScheme;
-    switch (status) {
-      case 'placed':
-        return Colors.orange.shade800;
-      case 'preparing':
-        return Colors.blue.shade700;
-      case 'ready':
-        return Colors.green.shade700;
-      case 'paid':
-        return Colors.teal.shade700;
-      case 'cancelled':
-        return scheme.error;
-      default:
-        return scheme.primary;
-    }
-  }
-
   Widget _buildOrderCard(TableOrder order) {
-    final statusColor = _statusColor(context, order.status);
+    final statusColor = statusStyle(order.status).$2;
     final isReady = order.status == 'ready';
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -576,32 +558,24 @@ class _ServiceHomeState extends State<ServiceHome> {
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  '${order.tableNumber} · Order #${order.id}',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                Chip(
-                  label: Text(
-                    order.status.toUpperCase(),
-                    style: TextStyle(
-                      color: statusColor,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                    ),
+                Expanded(
+                  child: Text(
+                    order.tableNumber,
+                    style: Theme.of(context)
+                        .textTheme
+                        .headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
                   ),
-                  side: BorderSide(color: statusColor),
-                  backgroundColor: statusColor.withValues(alpha: 0.08),
                 ),
+                StatusBadge(order.status),
               ],
             ),
+            Text('Order #${order.id}'),
             if (order.notes.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text('Order note: ${order.notes}',
@@ -635,60 +609,41 @@ class _ServiceHomeState extends State<ServiceHome> {
               ),
             ],
             const Divider(height: 16),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              runSpacing: 8,
-              children: [
-                Text('Total: ${peso(order.total)}',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleSmall
-                        ?.copyWith(fontWeight: FontWeight.bold)),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (order.canCancel)
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          if (await confirm(
-                                context,
-                                'Cancel ${order.tableNumber} order?',
-                                'This order is still Placed and will be marked as cancelled.',
-                              ) &&
-                              mounted) {
-                            await guarded(
-                                context, () => _orders.cancelOrder(order.id));
-                          }
-                        },
-                        icon: const Icon(Icons.cancel_outlined),
-                        label: const Text('Cancel'),
-                      ),
-                    if (order.status == 'ready') ...[
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => guarded(
-                          context,
-                          () => _orders.updateStatus(order.id, 'served'),
-                        ),
-                        icon: const Icon(Icons.room_service),
-                        label: const Text('Mark Served'),
-                      ),
-                    ],
-                    if (order.canPay) ...[
-                      const SizedBox(width: 8),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(100, 38),
-                        ),
-                        onPressed: () => _openPaymentDialog(order),
-                        icon: const Icon(Icons.payments),
-                        label: const Text('Pay Bill'),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
+            Text('Total: ${peso(order.total)}',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.bold)),
+            // One full-width button for the next step.
+            if (order.status == 'ready') ...[
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: () => guarded(
+                    context, () => _orders.updateStatus(order.id, 'served')),
+                icon: const Icon(Icons.room_service),
+                label: const Text('Food served'),
+              ),
+            ],
+            if (order.canPay) ...[
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: () => _openPaymentDialog(order),
+                icon: const Icon(Icons.payments),
+                label: const Text('Take payment'),
+              ),
+            ],
+            if (order.canCancel)
+              TextButton.icon(
+                onPressed: () async {
+                  if (await confirm(context, 'Cancel ${order.tableNumber} order?',
+                          'The kitchen will no longer cook it.') &&
+                      mounted) {
+                    await guarded(context, () => _orders.cancelOrder(order.id));
+                  }
+                },
+                icon: const Icon(Icons.close),
+                label: const Text('Cancel order'),
+              ),
           ],
         ),
       ),
@@ -750,7 +705,7 @@ class _ServiceHomeState extends State<ServiceHome> {
     }
 
     return RoleScaffold(
-      title: 'MesaTrack · Service',
+      title: 'Tables',
       body: body,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openNewOrderSheet,

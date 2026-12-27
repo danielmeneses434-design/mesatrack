@@ -79,3 +79,29 @@ class EmptyState extends StatelessWidget {
         ],
       );
 }
+
+/// One plain word and one color per order status, the same on every screen.
+(String, Color) statusStyle(String status) => switch (status) {
+      'placed' => ('New', Colors.orange.shade900),
+      'preparing' => ('Cooking', Colors.blue.shade800),
+      'ready' => ('Ready', Colors.green.shade800),
+      'served' => ('To pay', Colors.purple.shade700),
+      'paid' => ('Paid', Colors.teal.shade800),
+      _ => ('Cancelled', Colors.red.shade800),
+    };
+
+class StatusBadge extends StatelessWidget {
+  final String status;
+  const StatusBadge(this.status, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color) = statusStyle(status);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(20)),
+      child: Text(label,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+    );
+  }
+}

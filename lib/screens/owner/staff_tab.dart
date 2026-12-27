@@ -52,7 +52,7 @@ class _StaffTabState extends State<StaffTab> {
           child: Form(
             key: formKey,
             child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Text('Add staff account', style: Theme.of(ctx).textTheme.titleLarge),
                 const SizedBox(height: 12),
                 SegmentedButton<UserRole>(
